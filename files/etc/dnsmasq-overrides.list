@@ -1,0 +1,9 @@
+# Per-domain DNS forwarders, applied by /usr/bin/dns-override-generate.
+# Format:  domain server  # optional comment
+# "domain" matches the domain itself and all subdomains (dnsmasq server=/.../...).
+# "server" must be an IPv4 or IPv6 address.
+# Lines starting with # and empty lines are ignored.
+
+# Examples:
+#ovpn01.example.com  77.88.8.8  # VPN endpoint, must bypass podkop
+#gitlab.example.com  10.0.0.53  # internal corp DNS

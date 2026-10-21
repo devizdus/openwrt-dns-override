@@ -1,0 +1,57 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8"
+
+msgid "DNS Overrides"
+msgstr "DNS-переадресация"
+
+msgid "Per-domain DNS forwarders for dnsmasq. Records are stored in a plain file outside UCI, so other packages (e.g. podkop) cannot remove them."
+msgstr "Поканальная DNS-переадресация доменов для dnsmasq. Записи хранятся в обычном файле вне UCI, поэтому другие пакеты (например, podkop) не могут их удалить."
+
+msgid " per-domain DNS forwarders for dnsmasq on OpenWRT. "
+msgstr " по-доменные DNS-форвардеры для dnsmasq на OpenWRT. "
+
+msgid " Format: one record per line — \"domain server # optional comment\". The domain matches itself and all subdomains. Server must be an IPv4 or IPv6 address. Lines starting with # are ignored."
+msgstr " Формат: одна запись в строке — \"домен сервер # необязательный комментарий\". Домен включает себя и все поддомены. Сервер — адрес IPv4 или IPv6. Строки, начинающиеся с #, игнорируются."
+
+msgid "Integration status"
+msgstr "Состояние интеграции"
+
+msgid "overrides list file"
+msgstr "файл списка записей"
+
+msgid "generator script executable"
+msgstr "скрипт-генератор исполняем"
+
+msgid "conf-dir hook in dnsmasq.conf"
+msgstr "хук conf-dir в dnsmasq.conf"
+
+msgid "generated overrides file"
+msgstr "сгенерированный файл переадресации"
+
+msgid "dnsmasq running"
+msgstr "dnsmasq запущен"
+
+msgid "Last dns-override log entry"
+msgstr "Последняя запись журнала dns-override"
+
+msgid "Current records"
+msgstr "Текущие записи"
+
+msgid "Edit records (one per line: domain server # optional comment)"
+msgstr "Редактирование записей (по одной в строке: домен сервер # комментарий)"
+
+msgid "Save and Apply"
+msgstr "Сохранить и применить"
+
+msgid "Generated dnsmasq configuration"
+msgstr "Сгенерированная конфигурация dnsmasq"
+
+msgid "Log (dns-override tag)"
+msgstr "Журнал (тег dns-override)"
+
+msgid "Why this page exists"
+msgstr "Зачем нужна эта страница"
+
+msgid "podkop rewrites the dnsmasq DNS configuration on every start: all queries go through sing-box and domains from podkop's lists get fakeip addresses (198.18.x.x). Domains listed here resolve directly via the specified DNS server and always get real IPs. Typical use: VPN endpoints (OpenVPN/WireGuard) and other hosts that must never be routed into the tunnel. Records survive podkop restarts and router reboots."
+msgstr "podkop при каждом старте переписывает DNS-конфигурацию dnsmasq: все запросы уходят через sing-box, а домены из списков podkop получают fakeip-адреса (198.18.x.x). Домены, перечисленные здесь, резолвятся напрямую через указанный DNS-сервер и всегда получают реальные IP. Типичное применение: эндпоинты VPN (OpenVPN/WireGuard) и другие хосты, которые не должны заворачиваться в туннель. Записи переживают рестарты podkop и перезагрузки роутера."

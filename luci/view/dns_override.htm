@@ -1,0 +1,126 @@
+<%+header%>
+
+<div style="border:1px solid #b7dfc4;background:#e6f4ea;border-radius:4px;padding:10px 14px;margin-bottom:14px;">
+    <strong><%:Why this page exists%></strong><br>
+    <%:podkop rewrites the dnsmasq DNS configuration on every start: all queries go through sing-box and domains from podkop's lists get fakeip addresses (198.18.x.x). Domains listed here resolve directly via the specified DNS server and always get real IPs. Typical use: VPN endpoints (OpenVPN/WireGuard) and other hosts that must never be routed into the tunnel. Records survive podkop restarts and router reboots.%>
+</div>
+
+<h2><%:DNS Overrides%></h2>
+<p><%:Per-domain DNS forwarders for dnsmasq. Records are stored in a plain file outside UCI, so other packages (e.g. podkop) cannot remove them.%></p>
+
+<div class="cbi-section">
+    <div class="cbi-section-descr">
+        <strong>openwrt-dns-override</strong> — <%: per-domain DNS forwarders for dnsmasq on OpenWRT. %>
+        <%: Format: one record per line — "domain server # optional comment". The domain matches itself and all subdomains. Server must be an IPv4 or IPv6 address. Lines starting with # are ignored.%>
+        <br>
+        <small>GitHub: <a href="https://github.com/devizdus/openwrt-dns-override" target="_blank">devizdus/openwrt-dns-override</a></small>
+    </div>
+</div>
+
+<h3><%:Integration status%></h3>
+<pre style="max-height:180px;overflow:auto;">
+<%
+local fs = require("nixio.fs")
+local sys = require("luci.sys")
+
+local function status_badge(state)
+    if state == "OK" then
+        return '<span style="display:inline-block;min-width:44px;text-align:center;background:#e6f4ea;color:#137333;border:1px solid #b7dfc4;border-radius:3px;padding:1px 6px;">OK</span>'
+    end
+    if state == "WARN" then
+        return '<span style="display:inline-block;min-width:44px;text-align:center;background:#fef7e0;color:#8a5300;border:1px solid #f5d48a;border-radius:3px;padding:1px 6px;">WARN</span>'
+    end
+    return '<span style="display:inline-block;min-width:44px;text-align:center;background:#fce8e6;color:#a50e0e;border:1px solid #f3b3ad;border-radius:3px;padding:1px 6px;">FAIL</span>'
+end
+
+local list_exists = fs.access("/etc/dnsmasq-overrides.list")
+local gen_exec = fs.access("/usr/bin/dns-override-generate", "x")
+local gen_exists = fs.access("/usr/bin/dns-override-generate")
+local out_exists = fs.access("/etc/dnsmasq.d/dns-override.conf")
+local dnsmasq_conf = fs.readfile("/etc/dnsmasq.conf") or ""
+local has_confdir = dnsmasq_conf:find("conf-dir=", 1, true) ~= nil
+
+local marker_state = "FAIL"
+if has_confdir then
+    marker_state = "OK"
+elseif out_exists then
+    marker_state = "WARN"
+end
+
+local dnsmasq_running = false
+local dnsmasq_pid = fs.readfile("/var/run/dnsmasq/dnsmasq.pid") or fs.readfile("/var/run/dnsmasq.pid") or ""
+dnsmasq_pid = dnsmasq_pid:gsub("%s+", "")
+if dnsmasq_pid ~= "" then
+    dnsmasq_running = fs.access("/proc/" .. dnsmasq_pid)
+end
+
+local last_log = sys.exec("logread -e 'dns-override' | tail -n 1 2>/dev/null")
+last_log = (last_log or ""):gsub("%s+$", "")
+if last_log == "" then
+    last_log = "[no dns-override entries yet]"
+end
+
+luci.http.write(string.format("%-32s %s\n", translate("overrides list file"), status_badge(list_exists and "OK" or "FAIL")))
+luci.http.write(string.format("%-32s %s\n", translate("generator script executable"), status_badge((gen_exec and "OK") or (gen_exists and "WARN" or "FAIL"))))
+luci.http.write(string.format("%-32s %s\n", translate("conf-dir hook in dnsmasq.conf"), status_badge(marker_state)))
+luci.http.write(string.format("%-32s %s\n", translate("generated overrides file"), status_badge(out_exists and "OK" or "WARN")))
+luci.http.write(string.format("%-32s %s\n", translate("dnsmasq running"), status_badge(dnsmasq_running and "OK" or "WARN")))
+luci.http.write("\n" .. translate("Last dns-override log entry") .. ":\n" .. last_log .. "\n")
+%>
+</pre>
+
+<h3><%:Current records%></h3>
+<pre style="max-height:200px;overflow:auto;">
+<%
+local list = fs.readfile("/etc/dnsmasq-overrides.list") or ""
+local count = 0
+for raw in list:gmatch("[^\r\n]+") do
+    local line = raw:gsub("%#.*$", "")
+    local domain, server = line:match("^%s*(%S+)%s+(%S+)%s*$")
+    if domain and server then
+        count = count + 1
+        luci.http.write(string.format("%-40s  %s\n", domain, server))
+    end
+end
+if count == 0 then
+    luci.http.write("[no records]\n")
+end
+%>
+</pre>
+
+<h3><%:Edit records (one per line: domain server # optional comment)%></h3>
+<form method="post" action="<%=luci.dispatcher.build_url("admin/network/dns_override/save")%>">
+    <textarea name="overrides" rows="10" style="width:100%;font-family:monospace;font-size:13px;"><%
+        local f = io.open("/etc/dnsmasq-overrides.list")
+        if f then
+            luci.http.write(f:read("*a"))
+            f:close()
+        end
+    %></textarea>
+    <br><br>
+    <input type="submit" class="cbi-button cbi-button-save" value="<%:Save and Apply%>">
+</form>
+
+<h3><%:Generated dnsmasq configuration%></h3>
+<pre style="max-height:200px;overflow:auto;">
+<%
+local generated = fs.readfile("/etc/dnsmasq.d/dns-override.conf")
+if generated and generated ~= "" then
+    luci.http.write(generated)
+else
+    luci.http.write("[not generated yet]\n")
+end
+%>
+</pre>
+
+<h3><%:Log (dns-override tag)%></h3>
+<pre style="max-height:220px;overflow:auto;"><%
+local logs = sys.exec("logread -e 'dns-override' | tail -n 30 2>/dev/null")
+logs = (logs or ""):gsub("%s+$", "")
+if logs == "" then
+    logs = "[no dns-override entries yet]"
+end
+luci.http.write(logs)
+%></pre>
+
+<%+footer%>

@@ -1,0 +1,188 @@
+#!/bin/sh
+# dns-override-generate — generate per-domain DNS forwarders for dnsmasq
+# from /etc/dnsmasq-overrides.list (openwrt-dns-override).
+#
+# Reads records "domain server [# comment]", validates them, writes
+# /etc/dnsmasq.d/dns-override.conf with "server=/domain/server" lines and
+# makes sure /etc/dnsmasq.conf includes /etc/dnsmasq.d via conf-dir.
+# Restarts dnsmasq only when something actually changed.
+#
+# Paths and behavior are overridable through the environment (used by tests):
+#   DNS_OVERRIDE_LIST           overrides list file (default /etc/dnsmasq-overrides.list)
+#   DNS_OVERRIDE_CONF_DIR       dnsmasq include dir (default /etc/dnsmasq.d)
+#   DNS_OVERRIDE_OUT            generated conf file (default $CONF_DIR/dns-override.conf)
+#   DNS_OVERRIDE_DNSMASQ_CONF   main dnsmasq config (default /etc/dnsmasq.conf)
+#   DNS_OVERRIDE_RESTART_CMD    custom restart command (tests); default /etc/init.d/dnsmasq restart
+#   DNS_OVERRIDE_DRY_RUN        1 = validate and report, touch nothing
+
+LIST_FILE="${DNS_OVERRIDE_LIST:-/etc/dnsmasq-overrides.list}"
+CONF_DIR="${DNS_OVERRIDE_CONF_DIR:-/etc/dnsmasq.d}"
+OUT_FILE="${DNS_OVERRIDE_OUT:-${CONF_DIR}/dns-override.conf}"
+DNSMASQ_CONF="${DNS_OVERRIDE_DNSMASQ_CONF:-/etc/dnsmasq.conf}"
+RESTART_CMD="${DNS_OVERRIDE_RESTART_CMD:-}"
+DRY_RUN="${DNS_OVERRIDE_DRY_RUN:-0}"
+
+CONF_DIR_LINE="conf-dir=${CONF_DIR}"
+
+case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    "") ;;
+    *) printf 'Usage: dns-override-generate [--dry-run]\n' >&2; exit 2 ;;
+esac
+
+log() {
+    if [ "$DRY_RUN" = "1" ]; then
+        printf '[dns-override] [dry-run] %s\n' "$1" >&2
+    elif command -v logger >/dev/null 2>&1; then
+        logger -t dns-override "$1"
+    else
+        printf '[dns-override] %s\n' "$1" >&2
+    fi
+}
+
+is_valid_domain() {
+    printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+}
+
+is_valid_server() {
+    case "$1" in
+    *.*)
+        # IPv4, strict: four 0-255 octets
+        printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || return 1
+        _octets=$(printf '%s' "$1" | tr '.' ' ')
+        for _o in $_octets; do
+            [ "$_o" -le 255 ] || return 1
+        done
+        ;;
+    *:*)
+        # IPv6, permissive structural check (enough to block injection)
+        printf '%s' "$1" | grep -Eq '^([0-9a-fA-F]{0,4}:){1,7}[0-9a-fA-F]{0,4}$' || return 1
+        ;;
+    *)
+        return 1
+        ;;
+    esac
+}
+
+if [ ! -r "$LIST_FILE" ]; then
+    log "List file $LIST_FILE is missing/unreadable; aborting without changes"
+    exit 1
+fi
+
+SEEN=" "
+RECORDS=""
+COUNT=0
+INVALID=0
+
+while IFS= read -r raw || [ -n "$raw" ]; do
+    line=$(printf '%s' "$raw" | tr -d '\r')
+    line=${line%%\#*}
+    line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    [ -z "$line" ] && continue
+
+    set -f
+    set -- $line
+    set +f
+
+    if [ $# -lt 2 ]; then
+        INVALID=$((INVALID + 1))
+        log "Ignored malformed line (expected 'domain server'): $line"
+        continue
+    fi
+    if [ $# -gt 2 ]; then
+        INVALID=$((INVALID + 1))
+        log "Ignored line with extra fields: $line"
+        continue
+    fi
+
+    domain=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    server=$2
+
+    if ! is_valid_domain "$domain"; then
+        INVALID=$((INVALID + 1))
+        log "Ignored invalid domain: $domain"
+        continue
+    fi
+    if ! is_valid_server "$server"; then
+        INVALID=$((INVALID + 1))
+        log "Ignored invalid server address (must be IPv4/IPv6): $server"
+        continue
+    fi
+
+    key="$domain|$server"
+    case "$SEEN" in
+        *" $key "*)
+            log "Duplicate record skipped: $domain -> $server"
+            continue
+            ;;
+    esac
+    SEEN="$SEEN$key "
+
+    RECORDS="${RECORDS}server=/${domain}/${server}
+"
+    COUNT=$((COUNT + 1))
+done < "$LIST_FILE"
+
+if [ "$DRY_RUN" != "1" ]; then
+    mkdir -p "$CONF_DIR" 2>/dev/null || true
+fi
+
+TMP_OUT=$(mktemp /tmp/dns-override.XXXXXX 2>/dev/null)
+if [ -z "$TMP_OUT" ] || [ ! -f "$TMP_OUT" ]; then
+    TMP_OUT=/tmp/dns-override.tmp.$$
+fi
+printf '%s' "$RECORDS" > "$TMP_OUT"
+
+CHANGED=1
+if [ -f "$OUT_FILE" ] && cmp -s "$TMP_OUT" "$OUT_FILE"; then
+    CHANGED=0
+fi
+
+MARKER_ADDED=0
+if [ "$DRY_RUN" = "1" ]; then
+    log "dry-run: would ensure '$CONF_DIR_LINE' in $DNSMASQ_CONF"
+elif [ ! -f "$DNSMASQ_CONF" ]; then
+    log "$DNSMASQ_CONF not found; add '$CONF_DIR_LINE' manually"
+elif grep -Eq "^${CONF_DIR_LINE}[[:space:]]*$" "$DNSMASQ_CONF"; then
+    :
+else
+    printf '%s\n' "$CONF_DIR_LINE" >> "$DNSMASQ_CONF"
+    MARKER_ADDED=1
+    log "Added '$CONF_DIR_LINE' to $DNSMASQ_CONF"
+fi
+
+if [ "$CHANGED" = "1" ]; then
+    if [ "$DRY_RUN" = "1" ]; then
+        log "dry-run: would write $COUNT record(s) to $OUT_FILE"
+    else
+        mv "$TMP_OUT" "$OUT_FILE"
+        log "Wrote $COUNT record(s) to $OUT_FILE"
+    fi
+else
+    rm -f "$TMP_OUT"
+    log "No changes in $OUT_FILE ($COUNT record(s)); restart skipped"
+fi
+
+if [ "$INVALID" -gt 0 ]; then
+    log "Skipped $INVALID invalid line(s) in $LIST_FILE"
+fi
+
+if [ "$DRY_RUN" = "1" ]; then
+    log "dry-run: would restart dnsmasq"
+    rm -f "$TMP_OUT"
+    exit 0
+fi
+
+if [ "$CHANGED" = "1" ] || [ "$MARKER_ADDED" = "1" ]; then
+    if [ -n "$RESTART_CMD" ]; then
+        log "Restarting dnsmasq (custom command)"
+        sh -c "$RESTART_CMD"
+    elif [ -x /etc/init.d/dnsmasq ]; then
+        log "Restarting dnsmasq"
+        /etc/init.d/dnsmasq restart
+    else
+        log "/etc/init.d/dnsmasq not found; restart dnsmasq manually"
+    fi
+fi
+
+exit 0
